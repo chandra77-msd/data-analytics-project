@@ -1,0 +1,8 @@
+streamlit
+pandas
+duckdb
+plotly
+openpyxl
+pygwalker
+fpdf2
+sqlalchemy
