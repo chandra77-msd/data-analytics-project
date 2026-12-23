@@ -245,6 +245,36 @@ num, cat, dt = split_cols(df); measure = pick_measure(df)
 msg = ss.pop("flash", None)
 if msg: st.toast(f"✅ {msg}")
 
+# ---------------------------------------------------------------- global slicers (sidebar)
+df_full = df
+fdf = df
+with st.sidebar:
+    st.divider(); st.subheader("🎛️ Slicers")
+    st.caption("Filter the dashboards, charts, pivot, insights and 'Why' analysis. Cleaning, spreadsheet, SQL and export always use the full table.")
+    _opts = good_cats(df, 50)
+    _auto = sorted(good_cats(df, 30), key=lambda c: df[c].nunique())[:4]
+    sl_cols = st.multiselect("Slicer columns", _opts, default=_auto, key=K("sl_cols"))
+    for c in sl_cols:
+        pick = st.multiselect(c, sorted(df[c].dropna().unique().tolist(), key=str), key=K(f"sl_{c}"))
+        if pick: fdf = fdf[fdf[c].isin(pick)]
+    _dr = None
+    if dt and df[dt[0]].notna().any() and df[dt[0]].min() != df[dt[0]].max():
+        _lo, _hi = df[dt[0]].min().date(), df[dt[0]].max().date(); _dr = (dt[0], _lo, _hi)
+        rng = st.date_input(f"{dt[0]} range", (_lo, _hi), min_value=_lo, max_value=_hi, key=K("sl_date"))
+        if isinstance(rng, (tuple, list)) and len(rng) == 2:
+            fdf = fdf[(fdf[dt[0]] >= pd.Timestamp(rng[0])) & (fdf[dt[0]] < pd.Timestamp(rng[1]) + pd.Timedelta(days=1))]
+    def clear_slicers(cols=tuple(sl_cols), dr=_dr, kfun=K):
+        for c in cols: ss[kfun(f"sl_{c}")] = []
+        if dr: ss[kfun("sl_date")] = (dr[1], dr[2])
+    if fdf.empty:
+        st.warning("No rows match these slicers, so all rows are shown instead."); fdf = df
+    elif len(fdf) != len(df): st.success(f"Showing {len(fdf):,} of {len(df):,} rows")
+    st.button("✖ Clear all slicers", on_click=clear_slicers)
+SIG = str(int(pd.util.hash_pandas_object(fdf.index).sum()) % 10**9)
+
+def slicer_note():
+    if len(fdf) != len(df_full): st.info(f"🎛️ Slicers active: showing {len(fdf):,} of {len(df_full):,} rows")
+
 def update(new, text):
     ss.tables[active] = new.reset_index(drop=True); ss.log.append(f"[{active}] {text}"); ss.ver += 1; ss["flash"] = text; st.rerun()
 
@@ -264,6 +294,7 @@ tabs = st.tabs(["🧠 Smart Dashboard", "🔍 Why did it change?", "📁 Data & 
 
 # ------------------------------------------------------------------ 1 profile
 with tabs[2]:
+    df = df_full
     show_report(active)
     c = st.columns(5)
     c[0].metric("Rows", f"{len(df):,}"); c[1].metric("Columns", df.shape[1])
@@ -284,6 +315,7 @@ with tabs[2]:
 
 # ------------------------------------------------------------------ 2 cleaning
 with tabs[3]:
+    df = df_full
     st.caption("Every action changes the active table. Use **Reset** to return to the original upload.")
     st.markdown("#### ✨ Auto Clean (one click)")
     st.caption("Trims text, detects numbers and dates, removes duplicates, fills missing values (median / most frequent) and drops empty columns.")
@@ -360,6 +392,7 @@ with tabs[3]:
 
 # ------------------------------------------------------------------ 3 spreadsheet
 with tabs[4]:
+    df = df_full
     st.caption("Edit cells, add/delete rows (select a row, press Delete), click headers to sort, then **Save**.")
     ed = st.data_editor(df, num_rows="dynamic", key=f"ed_{active}_{ss.ver}", height=420)
     c1, c2 = st.columns([1, 5])
@@ -388,6 +421,7 @@ with tabs[4]:
 
 # ------------------------------------------------------------------ 4 SQL
 with tabs[5]:
+    df = df_full
     def set_sql(q): ss["sql_text"] = q
     if not ss.sql_text: ss["sql_text"] = f'SELECT * FROM "{active}" LIMIT 100'
     L, R = st.columns([1, 3])
@@ -426,6 +460,8 @@ with tabs[5]:
 
 # ------------------------------------------------------------------ 5 pivot
 with tabs[6]:
+    df = fdf
+    slicer_note()
     p1, p2, p3, p4 = st.columns(4)
     rows = p1.multiselect("Rows", df.columns, default=good_cats(df)[:1], key=K("pv_r"))
     cols = p2.multiselect("Columns", [c for c in df.columns if c not in rows], key=K("pv_c"))
@@ -450,6 +486,8 @@ with tabs[6]:
 
 # ------------------------------------------------------------------ 6 chart builder
 with tabs[7]:
+    df = fdf
+    slicer_note()
     spec = ("Bar", (good_cats(df) or df.columns.tolist())[0], measure or "(none)", "sum", "(none)")
     kw = chart_controls(df, "cb", spec)
     o1, o2, o3 = st.columns(3)
@@ -460,17 +498,19 @@ with tabs[7]:
 
 # ------------------------------------------------------------------ 7 dashboard
 with tabs[8]:
+    df = fdf
+    slicer_note()
     d = df
     with st.expander("🔍 Filters", expanded=False):
         fcs = st.multiselect("Filter on columns", df.columns, key=K("db_f"))
         for c in fcs:
-            if pd.api.types.is_numeric_dtype(df[c]) and df[c].notna().any() and df[c].min() != df[c].max():
-                lo, hi = st.slider(c, float(df[c].min()), float(df[c].max()), (float(df[c].min()), float(df[c].max())), key=K(f"fl_{c}")); d = d[d[c].between(lo, hi)]
-            elif pd.api.types.is_datetime64_any_dtype(df[c]):
-                r = st.date_input(c, (df[c].min().date(), df[c].max().date()), key=K(f"fl_{c}"))
+            if pd.api.types.is_numeric_dtype(df_full[c]) and df_full[c].notna().any() and df_full[c].min() != df_full[c].max():
+                lo, hi = st.slider(c, float(df_full[c].min()), float(df_full[c].max()), (float(df_full[c].min()), float(df_full[c].max())), key=K(f"fl_{c}")); d = d[d[c].between(lo, hi)]
+            elif pd.api.types.is_datetime64_any_dtype(df_full[c]):
+                r = st.date_input(c, (df_full[c].min().date(), df_full[c].max().date()), key=K(f"fl_{c}"))
                 if len(r) == 2: d = d[(d[c] >= pd.Timestamp(r[0])) & (d[c] <= pd.Timestamp(r[1]) + pd.Timedelta(days=1))]
             else:
-                v = st.multiselect(c, sorted(df[c].dropna().unique().tolist(), key=str), key=K(f"fl_{c}"))
+                v = st.multiselect(c, sorted(df_full[c].dropna().unique().tolist(), key=str), key=K(f"fl_{c}"))
                 if v: d = d[d[c].isin(v)]
     st.caption(f"Showing {len(d):,} of {len(df):,} rows")
     kdef = [("(rows)", "count")] + [(c, "sum") for c in ([measure] if measure else []) + [x for x in num if x != measure and not is_id(x)]][:3]
@@ -542,11 +582,15 @@ def generate_insights(d):
     return out
 
 with tabs[9]:
+    df = fdf
+    slicer_note()
     ins = generate_insights(df)
     for icon, t in ins: st.markdown(f"{icon} {t}")
 
 # ------------------------------------------------------------------ 9 visual explorer
 with tabs[10]:
+    df = fdf
+    slicer_note()
     st.caption("Tableau-style drag-and-drop explorer (PyGWalker). Drag fields onto the axes to build charts.")
     if st.checkbox("Launch visual explorer", key=K("gw")):
         try:
@@ -568,6 +612,7 @@ def make_pdf(d, name, insights):
     return bytes(p.output())
 
 with tabs[11]:
+    df = df_full
     st.caption("Build a file first, then download it.")
     e1, e2, e3 = st.columns(3)
     e1.download_button("⬇️ Active table (CSV)", df.to_csv(index=False).encode(), f"{active}.csv", "text/csv")
@@ -679,6 +724,8 @@ def resolve_chart(d, dt_cols, kind, xk, yk, agg):
     return dict(kind=kind, x=x, y=y or "(none)", agg=agg, color="(none)")
 
 with tabs[0]:
+    df = fdf
+    slicer_note()
     dom, nsig, cols_hit = detect_domain(df)
     c1, c2 = st.columns([2, 1])
     with c1:
@@ -743,6 +790,8 @@ def waterfall(o, ta, tb, la, lb, topn=8):
     f.update_layout(title="What moved the number (waterfall)", showlegend=False); return f
 
 with tabs[1]:
+    df = fdf
+    slicer_note()
     st.caption("Splits a change across every category and ranks what drove it. This shows **where** the change came from; it does not prove the real-world cause.")
     if not num: st.info("This analysis needs at least one numeric column.")
     else:
@@ -760,7 +809,7 @@ with tabs[1]:
             else:
                 ser = (df.assign(_p=labs).groupby("_p").size() if agg == "count" else df.assign(_p=labs).groupby("_p")[metric].sum())
                 ser = ser[ser.index.isin(periods)].sort_index(); pc = ser.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
-                ka, kb = K(f"wc_pa_{grain}"), K(f"wc_pb_{grain}")
+                ka, kb = K(f"wc_pa_{grain}_{SIG}"), K(f"wc_pb_{grain}_{SIG}")
                 if len(pc):
                     big = pc.abs().idxmax(); prev = ser.index[ser.index.get_loc(big) - 1]
                     def jump(a, b, ka=ka, kb=kb): ss[ka] = a; ss[kb] = b
@@ -773,7 +822,7 @@ with tabs[1]:
             if not gcs: st.info("Needs a text column with 2 or more groups.")
             else:
                 gcol = st.selectbox("Compare groups of", gcs, key=K("wc_gc")); vals = sorted(df[gcol].dropna().astype(str).unique())
-                p1, p2 = st.columns(2); la = p1.selectbox("Group A (baseline)", vals, key=K("wc_va")); lb = p2.selectbox("Group B (compare)", vals, index=min(1, len(vals) - 1), key=K("wc_vb"))
+                p1, p2 = st.columns(2); la = p1.selectbox("Group A (baseline)", vals, key=K(f"wc_va_{SIG}")); lb = p2.selectbox("Group B (compare)", vals, index=min(1, len(vals) - 1), key=K(f"wc_vb_{SIG}"))
                 mask_a, mask_b, skip, ready = (df[gcol].astype(str) == la), (df[gcol].astype(str) == lb), gcol, la != lb
         if ready:
             dims = [c for c in good_cats(df) if c != skip]
