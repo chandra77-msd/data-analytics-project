@@ -6,3 +6,5 @@ openpyxl
 pygwalker
 fpdf2
 sqlalchemy
+psycopg2-binary
+pyarrow
